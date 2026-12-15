@@ -216,6 +216,23 @@ enum AccessibilityBridge {
         return false
     }
 
+    /// Returns the exact count of real user windows (kAXStandardWindowSubrole) for `pid`,
+    /// excluding omnibox popups, toolbars, and offscreen helper windows. Returns nil if AX unavailable.
+    static func standardWindowCount(for pid: pid_t) -> Int? {
+        guard isTrusted, pid > 0 else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        guard let windows = copyElementArray(app, attribute: kAXWindowsAttribute as CFString) else {
+            return nil
+        }
+        var count = 0
+        for window in windows {
+            if copyString(window, attribute: kAXSubroleAttribute as CFString) == (kAXStandardWindowSubrole as String) {
+                count += 1
+            }
+        }
+        return count
+    }
+
     static func closeWindow(pid: pid_t, windowID: CGWindowID) -> Bool {
         guard isTrusted, pid > 0 else { return false }
         let app = AXUIElementCreateApplication(pid)

@@ -188,9 +188,10 @@ final class AppTracker: ObservableObject {
     }
 
     private func refreshBadgesAndWindowsAsync() {
+        let runningPIDs = apps.compactMap(\.pid)
         Task.detached(priority: .utility) {
             let freshBadges = AccessibilityBridge.dockBadges()
-            let freshCounts = Self.countNormalWindowsByPID()
+            let freshCounts = Self.countNormalWindows(for: runningPIDs)
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 let changed = (freshBadges != self.badges) || (freshCounts != self.windowCounts)
@@ -202,8 +203,20 @@ final class AppTracker: ObservableObject {
         }
     }
 
-    nonisolated private static func countNormalWindowsByPID() -> [pid_t: Int] {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+    nonisolated private static func countNormalWindows(for pids: [pid_t]) -> [pid_t: Int] {
+        // Prefer exact AXStandardWindow count (excludes Chrome omnibox popups & hidden helpers)
+        if AccessibilityBridge.isTrusted {
+            var counts: [pid_t: Int] = [:]
+            for pid in pids {
+                if let c = AccessibilityBridge.standardWindowCount(for: pid) {
+                    counts[pid] = c
+                }
+            }
+            return counts
+        }
+
+        // Fallback when Accessibility isn't granted: count on-screen standard-sized layer-0 windows
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return [:]
         }
         var counts: [pid_t: Int] = [:]
@@ -215,10 +228,9 @@ final class AppTracker: ObservableObject {
             }
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect),
-                  rect.width >= 100, rect.height >= 60 else {
+                  rect.width >= 140, rect.height >= 120 else {
                 continue
             }
-            // Only count windows with non-zero alpha (excludes invisible helper windows)
             if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 {
                 continue
             }
