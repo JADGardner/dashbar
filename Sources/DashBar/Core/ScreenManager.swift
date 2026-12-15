@@ -85,7 +85,13 @@ final class ScreenManager: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.syncScreens() }
+            Task { @MainActor in
+                self?.syncScreens()
+                // WindowServer sometimes finishes repositioning existing windows slightly
+                // after the screen-parameters notification fires; re-verify frames shortly after.
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self?.syncScreens()
+            }
         }
 
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -93,7 +99,11 @@ final class ScreenManager: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.syncScreens() }
+            Task { @MainActor in
+                self?.syncScreens()
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self?.syncScreens()
+            }
         }
     }
 
@@ -112,6 +122,8 @@ final class ScreenManager: ObservableObject {
             if let existing = controllers[metrics.displayID] {
                 if forceReload || existing.metrics != metrics {
                     existing.update(metrics: metrics, screen: screen, content: makeBarView(metrics, screen))
+                } else {
+                    existing.snapToBarFrameIfNeeded()
                 }
             } else {
                 let controller = BarWindowController(

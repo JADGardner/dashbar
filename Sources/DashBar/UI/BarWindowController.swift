@@ -6,6 +6,12 @@ final class BarPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Prevent AppKit from clamping the bar below the native menu bar or shifting it
+    /// during multi-monitor display reconfigurations.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
     init(frame: NSRect) {
         super.init(
             contentRect: frame,
@@ -60,6 +66,14 @@ final class BarWindowController {
         self.hostingController.rootView = content
         self.panel.setFrame(metrics.barFrame, display: true)
         self.panel.orderFrontRegardless()
+    }
+
+    func snapToBarFrameIfNeeded() {
+        let target = metrics.barFrame
+        if panel.frame != target {
+            panel.setFrame(target, display: true)
+            panel.orderFrontRegardless()
+        }
     }
 
     func close() {
