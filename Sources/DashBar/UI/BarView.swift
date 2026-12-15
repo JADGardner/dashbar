@@ -317,9 +317,9 @@ struct BarView: View {
                         onClick: { rect in openClockPopup(at: rect) }
                     )
                 }
-                .padding(.trailing, 10)
+                .padding(.trailing, metrics.barPosition == .top ? 24 : 10)
                 .background(GeometryReader { g in
-                    Color.clear.preference(key: RightStripWidthKey.self, value: g.size.width + 10)
+                    Color.clear.preference(key: RightStripWidthKey.self, value: g.size.width + (metrics.barPosition == .top ? 24 : 10))
                 })
             }
         }
