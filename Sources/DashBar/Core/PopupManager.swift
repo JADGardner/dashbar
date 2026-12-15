@@ -173,25 +173,30 @@ final class PopupManager: ObservableObject {
 
 /// Shared frosted dark glass container for all DashBar popups.
 struct PopupChrome<Content: View>: View {
+    var padding: CGFloat = 5
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(padding: CGFloat = 5, @ViewBuilder content: () -> Content) {
+        self.padding = padding
         self.content = content()
     }
 
     var body: some View {
-        ZStack {
-            VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-            Color(nsColor: NSColor(red: 0.11, green: 0.11, blue: 0.15, alpha: 0.58))
-            content
-                .padding(6)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-        )
-        .environment(\.colorScheme, .dark)
+        content
+            .padding(padding)
+            .fixedSize()
+            .background {
+                ZStack {
+                    VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
+                    Color(nsColor: NSColor(red: 0.11, green: 0.11, blue: 0.15, alpha: 0.62))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+            )
+            .environment(\.colorScheme, .dark)
     }
 }
 

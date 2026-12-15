@@ -174,18 +174,20 @@ final class WindowPreviewService: ObservableObject {
     }
 
     private func repositionPanel() {
-        guard let screen = activeScreen, let view = panel.contentViewController?.view else { return }
-        view.layoutSubtreeIfNeeded()
-        let fitting = view.fittingSize
-        let width = min(max(fitting.width, 180), screen.frame.width - 20)
-        let height = min(max(fitting.height, 44), 240)
+        guard let screen = activeScreen else { return }
+        let hosting = NSHostingController(rootView: WindowPreviewView(service: self))
+        hosting.view.layoutSubtreeIfNeeded()
+        let fitting = hosting.view.fittingSize
+        let width = min(max(fitting.width, 130), screen.frame.width - 16)
+        let height = min(max(fitting.height, 36), 220)
 
         let idealX = activeIconRect.midX - width / 2
-        let minX = screen.frame.minX + 8
-        let maxX = screen.frame.maxX - width - 8
+        let minX = screen.frame.minX + 6
+        let maxX = screen.frame.maxX - width - 6
         let originX = min(max(idealX, minX), max(minX, maxX))
         let originY = activeIconRect.minY - height - 4
 
+        panel.contentViewController = hosting
         panel.setFrame(NSRect(x: originX, y: max(screen.frame.minY + 8, originY), width: width, height: height), display: true)
     }
 

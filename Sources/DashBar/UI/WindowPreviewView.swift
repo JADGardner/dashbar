@@ -5,7 +5,7 @@ struct WindowPreviewView: View {
     @State private var hoveredID: CGWindowID?
 
     var body: some View {
-        PopupChrome {
+        PopupChrome(padding: 4) {
             switch service.content {
             case .needsPermission:
                 Button {
@@ -24,7 +24,7 @@ struct WindowPreviewView: View {
                 .buttonStyle(.plain)
 
             case .windows(let windows):
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .bottom, spacing: 6) {
                     ForEach(windows) { window in
                         WindowPreviewCard(
                             window: window,
@@ -37,7 +37,6 @@ struct WindowPreviewView: View {
                         }
                     }
                 }
-                .padding(4)
             }
         }
     }
@@ -49,17 +48,29 @@ private struct WindowPreviewCard: View {
     let onSelect: () -> Void
     let onClose: () -> Void
 
-    private let thumbHeight: CGFloat = 118
+    private let maxThumbWidth: CGFloat = 220
+    private let maxThumbHeight: CGFloat = 128
 
-    private var cardWidth: CGFloat {
-        min(216, max(136, thumbHeight * window.aspectRatio))
+    /// Exact fitted thumbnail dimensions so there are no empty letterbox/pillarbox margins.
+    private var thumbSize: CGSize {
+        let ratio = max(0.5, min(2.4, window.aspectRatio))
+        if maxThumbWidth / ratio <= maxThumbHeight {
+            return CGSize(width: maxThumbWidth.rounded(), height: (maxThumbWidth / ratio).rounded())
+        } else {
+            return CGSize(width: (maxThumbHeight * ratio).rounded(), height: maxThumbHeight.rounded())
+        }
+    }
+
+    private var cardContentWidth: CGFloat {
+        max(120, thumbSize.width)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let size = thumbSize
+        VStack(alignment: .center, spacing: 5) {
             HStack(spacing: 4) {
                 Text(window.title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -69,43 +80,41 @@ private struct WindowPreviewCard: View {
                 if isHovered {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(.white.opacity(0.85))
-                            .frame(width: 16, height: 16)
-                            .background(Color.white.opacity(0.18), in: Circle())
+                            .frame(width: 15, height: 15)
+                            .background(Color.white.opacity(0.2), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .help("Close window")
                 }
             }
-            .frame(height: 16)
+            .frame(width: cardContentWidth, height: 15)
 
-            ZStack {
-                if let image = window.image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: cardWidth, maxHeight: thumbHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                } else {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                        .frame(width: cardWidth, height: thumbHeight * 0.75)
-                        .overlay {
-                            VStack(spacing: 4) {
-                                Image(systemName: "macwindow")
-                                    .font(.system(size: 20))
-                                    .foregroundStyle(.white.opacity(0.45))
-                                Text("Minimized")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.white.opacity(0.45))
-                            }
+            if let image = window.image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                    .frame(width: size.width, height: min(size.height, 84))
+                    .overlay {
+                        VStack(spacing: 3) {
+                            Image(systemName: "macwindow")
+                                .font(.system(size: 18))
+                                .foregroundStyle(.white.opacity(0.45))
+                            Text("Minimized")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.45))
                         }
-                }
+                    }
             }
-            .frame(width: cardWidth, height: thumbHeight)
         }
-        .padding(7)
+        .padding(5)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(isHovered ? Color.white.opacity(0.14) : Color.clear)
