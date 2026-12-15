@@ -69,7 +69,13 @@ struct BarInteractionOverlay: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             if event.modifierFlags.contains(.control) {
                 onRightClick?(currentScreenRect())
-            } else {
+            }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard !event.modifierFlags.contains(.control) else { return }
+            let local = convert(event.locationInWindow, from: nil)
+            if bounds.insetBy(dx: -4, dy: -4).contains(local) {
                 onLeftClick?(currentScreenRect())
             }
         }

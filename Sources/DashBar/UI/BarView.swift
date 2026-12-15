@@ -225,11 +225,34 @@ struct BarView: View {
                         symbol: "switch.2",
                         fontSize: fontSize,
                         itemHeight: itemH,
-                        isActive: false,
+                        isActive: popupManager.activePopupID == "controlcenter-perm",
                         tooltip: "Control Center",
-                        onClick: { _ in
-                            popupManager.close()
-                            systemTrayService.openControlCenter()
+                        onClick: { rect in
+                            if AccessibilityBridge.isTrusted {
+                                popupManager.close()
+                                systemTrayService.openControlCenter()
+                            } else {
+                                popupManager.toggle(
+                                    id: "controlcenter-perm",
+                                    anchorScreenRect: rect,
+                                    screen: screen,
+                                    alignment: .trailing
+                                ) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        PopupRowButton(
+                                            title: "Allow Accessibility for Control Center…",
+                                            systemImage: "exclamationmark.triangle.fill"
+                                        ) {
+                                            popupManager.close()
+                                            AccessibilityBridge.promptForAccess()
+                                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                                NSWorkspace.shared.open(url)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: 280)
+                                }
+                            }
                         }
                     )
 

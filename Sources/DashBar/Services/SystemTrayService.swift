@@ -80,7 +80,7 @@ final class SystemTrayService: ObservableObject {
 
         Task.detached(priority: .utility) {
             // 1. Transient macOS system icons (MenuBarAgent + ControlCenter)
-            let sysPids = AccessibilityBridge.pids(named: "MenuBarAgent") + AccessibilityBridge.pids(named: "ControlCenter")
+            let sysPids = AccessibilityBridge.systemMenuBarPIDs()
             let sysExtras = AccessibilityBridge.menuBarExtras(for: sysPids)
                 .filter { $0.width > 0 && $0.identifier.hasPrefix("com.apple.menuextra.") }
                 .sorted { $0.x < $1.x }
@@ -132,7 +132,9 @@ final class SystemTrayService: ObservableObject {
     }
 
     func clickSystemIcon(_ item: TransientSystemIcon) {
-        AccessibilityBridge.pressMenuBarExtra(pid: item.pid, index: item.index)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            _ = AccessibilityBridge.pressMenuBarExtra(pid: item.pid, index: item.index)
+        }
     }
 
     func openControlCenter() {

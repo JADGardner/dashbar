@@ -256,10 +256,14 @@ enum AccessibilityBridge {
         return results
     }
 
-    static func pressMenuBarExtra(pid: pid_t, index: Int) {
-        guard isTrusted, pid > 0, let items = copyExtras(pid: pid), index < items.count else { return }
+    @discardableResult
+    static func pressMenuBarExtra(pid: pid_t, index: Int) -> Bool {
+        guard isTrusted, pid > 0, let items = copyExtras(pid: pid), index < items.count else { return false }
         let button = extraButton(for: items[index])
-        AXUIElementPerformAction(button, kAXPressAction as CFString)
+        if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
+            return true
+        }
+        return AXUIElementPerformAction(button, kAXShowMenuAction as CFString) == .success
     }
 
     static func menuBarExtraEntries(pid: pid_t, index: Int) -> [AXMenuEntry] {
@@ -276,12 +280,35 @@ enum AccessibilityBridge {
     }
 
     static func pressSystemMenuExtra(suffix: String) {
-        let sysPids = pids(named: "MenuBarAgent") + pids(named: "ControlCenter")
+        let sysPids = systemMenuBarPIDs()
         let targetID = "com.apple.menuextra.\(suffix)"
         let extras = menuBarExtras(for: sysPids)
-        if let match = extras.first(where: { $0.identifier == targetID }) {
-            pressMenuBarExtra(pid: match.pid, index: match.index)
+        if let match = extras.first(where: { $0.identifier == targetID })
+            ?? extras.first(where: { $0.identifier.localizedCaseInsensitiveContains(suffix) })
+            ?? extras.first(where: { $0.description.localizedCaseInsensitiveContains(suffix) }) {
+            // Dispatch after the current mouse event settles so macOS system popovers
+            // (Control Center, Notification Center) aren't immediately dismissed by the click.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                _ = pressMenuBarExtra(pid: match.pid, index: match.index)
+            }
         }
+    }
+
+    static func systemMenuBarPIDs() -> [pid_t] {
+        var found: [pid_t] = []
+        for bid in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bid) where !app.isTerminated {
+                if !found.contains(app.processIdentifier) {
+                    found.append(app.processIdentifier)
+                }
+            }
+        }
+        for name in ["MenuBarAgent", "ControlCenter"] {
+            for pid in pids(named: name) where !found.contains(pid) {
+                found.append(pid)
+            }
+        }
+        return found
     }
 
     // MARK: - Private AX helpers
