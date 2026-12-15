@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version
+        id: meta
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & bundle DashBar.app
+        env:
+          DASHBAR_VERSION: ${{ steps.meta.outputs.version }}
+          DASHBAR_SIGN_IDENTITY: "-"
+        run: |
+          chmod +x scripts/bundle.sh scripts/make-icon.swift
+          ./scripts/make-icon.swift .
+          ./scripts/bundle.sh
+
+      - name: Package DMG and Homebrew Cask
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist/dmg-stage
+          cp -R dist/DashBar.app dist/dmg-stage/
+          ln -s /Applications dist/dmg-stage/Applications
+          DMG="dist/DashBar-${VERSION}.dmg"
+          hdiutil create -volname "DashBar ${VERSION}" -srcfolder dist/dmg-stage -ov -format UDZO "$DMG"
+          SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
+          echo "$SHA  DashBar-${VERSION}.dmg" > "dist/DashBar-${VERSION}.dmg.sha256"
+
+          cat > dist/dashbar.rb <<EOF
+          cask "dashbar" do
+            version "${VERSION}"
+            sha256 "${SHA}"
+
+            url "https://github.com/JADGardner/dashbar/releases/download/v#{version}/DashBar-#{version}.dmg"
+            name "DashBar"
+            desc "Native Swift GNOME Dash-to-Panel style taskbar for macOS"
+            homepage "https://github.com/JADGardner/dashbar"
+
+            depends_on macos: ">= :sonoma"
+
+            app "DashBar.app"
+
+            zap trash: [
+              "~/.config/dashbar",
+              "~/Library/Logs/dashbar.out.log",
+              "~/Library/Logs/dashbar.err.log",
+            ]
+          end
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/DashBar-*.dmg
+            dist/DashBar-*.dmg.sha256
+            dist/dashbar.rb

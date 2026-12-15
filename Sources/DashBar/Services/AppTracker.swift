@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 import Foundation
 
 struct TaskbarApp: Identifiable, Equatable {
@@ -11,6 +12,7 @@ struct TaskbarApp: Identifiable, Equatable {
     let isRunning: Bool
     let isFrontmost: Bool
     let isHidden: Bool
+    let windowCount: Int
     let badge: String?
     let icon: NSImage
 
@@ -22,6 +24,7 @@ struct TaskbarApp: Identifiable, Equatable {
         lhs.isRunning == rhs.isRunning &&
         lhs.isFrontmost == rhs.isFrontmost &&
         lhs.isHidden == rhs.isHidden &&
+        lhs.windowCount == rhs.windowCount &&
         lhs.badge == rhs.badge
     }
 }
@@ -36,7 +39,9 @@ final class AppTracker: ObservableObject {
     private var iconCache: [String: NSImage] = [:]
     private var nameCache: [String: String] = [:]
     private var badges: [String: String] = [:]
-    private var badgeTimer: Timer?
+    private var windowCounts: [pid_t: Int] = [:]
+    private var pollTimer: Timer?
+    private var lastScrollCycleAt: Date = .distantPast
     private var cancellables: Set<AnyCancellable> = []
 
     init(configStore: ConfigStore) {
@@ -46,7 +51,7 @@ final class AppTracker: ObservableObject {
             .sink { [weak self] _ in self?.rebuildApps() }
             .store(in: &cancellables)
         rebuildApps()
-        startBadgePolling()
+        startPolling()
     }
 
     func handleLeftClick(on app: TaskbarApp) {
@@ -60,7 +65,6 @@ final class AppTracker: ObservableObject {
         if let pid = app.pid, let running = NSRunningApplication(processIdentifier: pid) {
             running.unhide()
             running.activate(options: [.activateAllWindows])
-            // If the app has no visible windows (e.g. Finder or closed window), reopen via LaunchServices
             if let url = running.bundleURL {
                 let conf = NSWorkspace.OpenConfiguration()
                 conf.activates = true
@@ -71,6 +75,61 @@ final class AppTracker: ObservableObject {
             conf.activates = true
             NSWorkspace.shared.openApplication(at: url, configuration: conf)
         }
+    }
+
+    func handleMiddleClick(on app: TaskbarApp) {
+        if let pid = app.pid, let running = NSRunningApplication(processIdentifier: pid) {
+            running.unhide()
+            running.activate(options: [.activateAllWindows])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if !AccessibilityBridge.openNewWindow(pid: pid),
+                   let url = running.bundleURL {
+                    let conf = NSWorkspace.OpenConfiguration()
+                    conf.createsNewApplicationInstance = true
+                    conf.activates = true
+                    NSWorkspace.shared.openApplication(at: url, configuration: conf)
+                }
+            }
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
+            let conf = NSWorkspace.OpenConfiguration()
+            conf.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: conf)
+        }
+    }
+
+    func handleScroll(on app: TaskbarApp, delta: CGFloat) {
+        let now = Date()
+        guard now.timeIntervalSince(lastScrollCycleAt) >= 0.22 else { return }
+        guard let pid = app.pid, let running = NSRunningApplication(processIdentifier: pid) else { return }
+        lastScrollCycleAt = now
+
+        if !app.isFrontmost {
+            running.unhide()
+            running.activate(options: [.activateAllWindows])
+        } else {
+            _ = AccessibilityBridge.cycleWindows(pid: pid, reverse: delta > 0)
+        }
+    }
+
+    func raiseForDragHover(_ app: TaskbarApp) {
+        guard let pid = app.pid, let running = NSRunningApplication(processIdentifier: pid) else { return }
+        running.unhide()
+        running.activate(options: [.activateAllWindows])
+    }
+
+    func openFiles(_ urls: [URL], with app: TaskbarApp) {
+        guard !urls.isEmpty else { return }
+        let appURL: URL? = app.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleURL }
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID)
+        guard let appURL else { return }
+        let conf = NSWorkspace.OpenConfiguration()
+        conf.activates = true
+        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: conf)
+    }
+
+    func moveApp(_ sourceBundleID: String, toSlotOf targetBundleID: String) {
+        configStore.movePinnedApp(sourceBundleID, toSlotOf: targetBundleID)
+        rebuildApps()
     }
 
     func openSettings(for app: TaskbarApp) {
@@ -113,27 +172,59 @@ final class AppTracker: ObservableObject {
         ]
         for name in names {
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.rebuildApps() }
+                Task { @MainActor in
+                    self?.rebuildApps()
+                    self?.refreshBadgesAndWindowsAsync()
+                }
             }
         }
     }
 
-    private func startBadgePolling() {
-        refreshBadgesAsync()
-        badgeTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshBadgesAsync() }
+    private func startPolling() {
+        refreshBadgesAndWindowsAsync()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshBadgesAndWindowsAsync() }
         }
     }
 
-    private func refreshBadgesAsync() {
+    private func refreshBadgesAndWindowsAsync() {
         Task.detached(priority: .utility) {
-            let fresh = AccessibilityBridge.dockBadges()
+            let freshBadges = AccessibilityBridge.dockBadges()
+            let freshCounts = Self.countNormalWindowsByPID()
             await MainActor.run { [weak self] in
-                guard let self, fresh != self.badges else { return }
-                self.badges = fresh
+                guard let self else { return }
+                let changed = (freshBadges != self.badges) || (freshCounts != self.windowCounts)
+                guard changed else { return }
+                self.badges = freshBadges
+                self.windowCounts = freshCounts
                 self.rebuildApps()
             }
         }
+    }
+
+    nonisolated private static func countNormalWindowsByPID() -> [pid_t: Int] {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return [:]
+        }
+        var counts: [pid_t: Int] = [:]
+        for w in list {
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+                  let boundsDict = w[kCGWindowBounds as String] as? NSDictionary else {
+                continue
+            }
+            var rect = CGRect.zero
+            guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect),
+                  rect.width >= 100, rect.height >= 60 else {
+                continue
+            }
+            // Only count windows with non-zero alpha (excludes invisible helper windows)
+            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 {
+                continue
+            }
+            counts[pid, default: 0] += 1
+        }
+        return counts
     }
 
     func rebuildApps() {
@@ -163,7 +254,6 @@ final class AppTracker: ObservableObject {
             }
         }
 
-        // Preserve stable order of running non-pinned apps
         seenExtraOrder.removeAll { runningByBundle[$0] == nil || pinnedSet.contains($0) }
         for app in runningRegular {
             guard let bid = app.bundleIdentifier, !pinnedSet.contains(bid) else { continue }
@@ -183,6 +273,7 @@ final class AppTracker: ObservableObject {
             let icon = resolveIcon(for: bid, running: running)
             let rawBadge = badges[bid]
             let badge: String? = rawBadge.map { $0.count > 3 ? String($0.prefix(2)) + "+" : $0 }
+            let wCount = running.map { windowCounts[$0.processIdentifier] ?? 0 } ?? 0
 
             result.append(TaskbarApp(
                 bundleID: bid,
@@ -192,6 +283,7 @@ final class AppTracker: ObservableObject {
                 isRunning: running != nil,
                 isFrontmost: bid == frontBundle && running != nil,
                 isHidden: running?.isHidden ?? false,
+                windowCount: wCount,
                 badge: badge,
                 icon: icon
             ))

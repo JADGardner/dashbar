@@ -185,10 +185,17 @@ final class WindowPreviewService: ObservableObject {
         let minX = screen.frame.minX + 6
         let maxX = screen.frame.maxX - width - 6
         let originX = min(max(idealX, minX), max(minX, maxX))
-        let originY = activeIconRect.minY - height - 4
+
+        let opensUpward = activeIconRect.midY < screen.frame.midY
+        let originY: CGFloat
+        if opensUpward {
+            originY = min(screen.frame.maxY - height - 8, activeIconRect.maxY + 4)
+        } else {
+            originY = max(screen.frame.minY + 8, activeIconRect.minY - height - 4)
+        }
 
         panel.contentViewController = hosting
-        panel.setFrame(NSRect(x: originX, y: max(screen.frame.minY + 8, originY), width: width, height: height), display: true)
+        panel.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
     }
 
     private func startMouseWatch() {
@@ -209,12 +216,14 @@ final class WindowPreviewService: ObservableObject {
         let mouse = NSEvent.mouseLocation
         let panelFrame = panel.frame.insetBy(dx: -8, dy: -8)
         let iconFrame = activeIconRect.insetBy(dx: -8, dy: -8)
-        // Bridge between the icon and the top of the preview panel so moving straight down never dismisses it
+        // Bridge between the icon and preview panel (works for both top and bottom bar placement)
+        let bridgeMinY = min(iconFrame.maxY, panelFrame.maxY) - 2
+        let bridgeMaxY = max(iconFrame.minY, panelFrame.minY) + 2
         let bridgeFrame = NSRect(
             x: min(iconFrame.minX, panelFrame.minX),
-            y: panelFrame.maxY - 2,
+            y: min(bridgeMinY, bridgeMaxY),
             width: max(iconFrame.maxX, panelFrame.maxX) - min(iconFrame.minX, panelFrame.minX),
-            height: max(0, iconFrame.minY - panelFrame.maxY + 6)
+            height: abs(bridgeMaxY - bridgeMinY) + 4
         )
 
         if panelFrame.contains(mouse) || iconFrame.contains(mouse) || bridgeFrame.contains(mouse) {

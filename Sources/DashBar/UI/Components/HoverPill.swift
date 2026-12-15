@@ -1,15 +1,29 @@
 import AppKit
 import SwiftUI
 
+extension NSPasteboard.PasteboardType {
+    static let dashBarApp = NSPasteboard.PasteboardType("com.jadgardner.dashbar.app")
+}
+
 /// AppKit-backed interaction overlay that works reliably inside non-activating NSPanels:
 /// - `.activeAlways` NSTrackingArea hover (never misses events when another app is frontmost)
-/// - Left click, right click (or Ctrl+click), and scroll wheel
+/// - Left click (on mouseUp), right click (or Ctrl+click), middle click, and scroll wheel
+/// - Drag-to-reorder taskbar app icons & drag-files-onto-app-icon (hover raises app, drop opens files)
 /// - Delivers the exact AppKit screen rect of the element on every event.
 struct BarInteractionOverlay: NSViewRepresentable {
     var onLeftClick: ((NSRect) -> Void)?
     var onRightClick: ((NSRect) -> Void)?
+    var onMiddleClick: ((NSRect) -> Void)?
     var onHoverChanged: ((Bool, NSRect) -> Void)?
     var onScroll: ((CGFloat) -> Void)?
+
+    // Optional drag-and-drop hooks (used by taskbar app icons)
+    var dragAppBundleID: String? = nil
+    var dragAppIcon: NSImage? = nil
+    var onDropApp: ((String) -> Void)? = nil
+    var onDragTargetChanged: ((Bool) -> Void)? = nil
+    var onFileDragHover: (() -> Void)? = nil
+    var onDropFiles: (([URL]) -> Void)? = nil
 
     func makeNSView(context: Context) -> InteractionView {
         let view = InteractionView()
@@ -24,19 +38,49 @@ struct BarInteractionOverlay: NSViewRepresentable {
     private func update(_ view: InteractionView) {
         view.onLeftClick = onLeftClick
         view.onRightClick = onRightClick
+        view.onMiddleClick = onMiddleClick
         view.onHoverChanged = onHoverChanged
         view.onScroll = onScroll
+        view.dragAppBundleID = dragAppBundleID
+        view.dragAppIcon = dragAppIcon
+        view.onDropApp = onDropApp
+        view.onDragTargetChanged = onDragTargetChanged
+        view.onFileDragHover = onFileDragHover
+        view.onDropFiles = onDropFiles
+        view.configureDragTypes()
     }
 
-    final class InteractionView: NSView {
+    final class InteractionView: NSView, NSDraggingSource {
         var onLeftClick: ((NSRect) -> Void)?
         var onRightClick: ((NSRect) -> Void)?
+        var onMiddleClick: ((NSRect) -> Void)?
         var onHoverChanged: ((Bool, NSRect) -> Void)?
         var onScroll: ((CGFloat) -> Void)?
 
+        var dragAppBundleID: String?
+        var dragAppIcon: NSImage?
+        var onDropApp: ((String) -> Void)?
+        var onDragTargetChanged: ((Bool) -> Void)?
+        var onFileDragHover: (() -> Void)?
+        var onDropFiles: (([URL]) -> Void)?
+
         private var trackingArea: NSTrackingArea?
+        private var mouseDownPoint: NSPoint?
+        private var didStartDrag = false
+        private var fileHoverTimer: Timer?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        func configureDragTypes() {
+            var types: [NSPasteboard.PasteboardType] = []
+            if onDropApp != nil { types.append(.dashBarApp) }
+            if onDropFiles != nil || onFileDragHover != nil { types.append(.fileURL) }
+            if types.isEmpty {
+                unregisterDraggedTypes()
+            } else {
+                registerForDraggedTypes(types)
+            }
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -69,11 +113,35 @@ struct BarInteractionOverlay: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             if event.modifierFlags.contains(.control) {
                 onRightClick?(currentScreenRect())
+                return
             }
+            mouseDownPoint = convert(event.locationInWindow, from: nil)
+            didStartDrag = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let bundleID = dragAppBundleID, !didStartDrag, let start = mouseDownPoint else {
+                return
+            }
+            let current = convert(event.locationInWindow, from: nil)
+            let dist = hypot(current.x - start.x, current.y - start.y)
+            guard dist >= 7 else { return }
+
+            didStartDrag = true
+            let pbItem = NSPasteboardItem()
+            pbItem.setString(bundleID, forType: .dashBarApp)
+            let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
+            let iconImg = dragAppIcon ?? NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil)
+            dragItem.setDraggingFrame(NSRect(x: bounds.midX - 11, y: bounds.midY - 11, width: 22, height: 22), contents: iconImg)
+            beginDraggingSession(with: [dragItem], event: event, source: self)
         }
 
         override func mouseUp(with event: NSEvent) {
-            guard !event.modifierFlags.contains(.control) else { return }
+            defer {
+                mouseDownPoint = nil
+                didStartDrag = false
+            }
+            guard !didStartDrag, !event.modifierFlags.contains(.control) else { return }
             let local = convert(event.locationInWindow, from: nil)
             if bounds.insetBy(dx: -4, dy: -4).contains(local) {
                 onLeftClick?(currentScreenRect())
@@ -82,6 +150,17 @@ struct BarInteractionOverlay: NSViewRepresentable {
 
         override func rightMouseDown(with event: NSEvent) {
             onRightClick?(currentScreenRect())
+        }
+
+        override func otherMouseUp(with event: NSEvent) {
+            if event.buttonNumber == 2 {
+                let local = convert(event.locationInWindow, from: nil)
+                if bounds.insetBy(dx: -4, dy: -4).contains(local) {
+                    onMiddleClick?(currentScreenRect())
+                }
+            } else {
+                super.otherMouseUp(with: event)
+            }
         }
 
         override func scrollWheel(with event: NSEvent) {
@@ -93,6 +172,64 @@ struct BarInteractionOverlay: NSViewRepresentable {
             } else {
                 super.scrollWheel(with: event)
             }
+        }
+
+        // MARK: - NSDraggingSource
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication ? .move : []
+        }
+
+        // MARK: - NSDraggingDestination
+
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            let pb = sender.draggingPasteboard
+            if let sourceID = pb.string(forType: .dashBarApp),
+               onDropApp != nil, sourceID != dragAppBundleID {
+                onDragTargetChanged?(true)
+                return .move
+            }
+            if pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
+                onDragTargetChanged?(true)
+                if let onFileDragHover {
+                    fileHoverTimer?.invalidate()
+                    fileHoverTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { _ in
+                        Task { @MainActor in onFileDragHover() }
+                    }
+                }
+                return .copy
+            }
+            return []
+        }
+
+        override func draggingExited(_ sender: NSDraggingInfo?) {
+            fileHoverTimer?.invalidate()
+            fileHoverTimer = nil
+            onDragTargetChanged?(false)
+        }
+
+        override func draggingEnded(_ sender: NSDraggingInfo) {
+            fileHoverTimer?.invalidate()
+            fileHoverTimer = nil
+            onDragTargetChanged?(false)
+        }
+
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            fileHoverTimer?.invalidate()
+            fileHoverTimer = nil
+            onDragTargetChanged?(false)
+
+            let pb = sender.draggingPasteboard
+            if let sourceID = pb.string(forType: .dashBarApp), let onDropApp {
+                onDropApp(sourceID)
+                return true
+            }
+            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+               !urls.isEmpty, let onDropFiles {
+                onDropFiles(urls)
+                return true
+            }
+            return false
         }
     }
 }
@@ -106,6 +243,7 @@ struct PopupRowButton: View {
     var trailingSystemImage: String? = nil
     var isEnabled: Bool = true
     var isDestructive: Bool = false
+    var isHighlighted: Bool = false
     var indent: CGFloat = 0
     let action: () -> Void
 
@@ -155,7 +293,7 @@ struct PopupRowButton: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered && isEnabled ? Color.white.opacity(0.18) : Color.clear)
+                    .fill((isHovered || isHighlighted) && isEnabled ? Color.white.opacity(0.18) : Color.clear)
             )
             .contentShape(Rectangle())
         }

@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recordingMonitor = RecordingMonitor()
     private let privacyMonitor = PrivacyMonitor()
     private let systemTrayService = SystemTrayService()
+    private let appSearchService = AppSearchService()
     private let audioService = AudioService()
     private let batteryService = BatteryService()
     private let networkService = NetworkService()
@@ -18,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var appTracker = AppTracker(configStore: configStore)
     private lazy var appMenuService = AppMenuService(appTracker: appTracker)
     private lazy var previewService = WindowPreviewService(configStore: configStore)
+    private lazy var nowPlayingService = NowPlayingService(configStore: configStore)
+    private lazy var systemStatsService = SystemStatsService(configStore: configStore)
+    private lazy var bluetoothService = BluetoothService(configStore: configStore)
     private var screenManager: ScreenManager!
     private var settingsWindow: NSWindow?
 
@@ -33,12 +37,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     screen: screen,
                     configStore: self.configStore,
                     appTracker: self.appTracker,
+                    appSearch: self.appSearchService,
                     appMenuService: self.appMenuService,
                     previewService: self.previewService,
                     popupManager: self.popupManager,
                     recordingMonitor: self.recordingMonitor,
                     privacyMonitor: self.privacyMonitor,
                     systemTrayService: self.systemTrayService,
+                    nowPlayingService: self.nowPlayingService,
+                    systemStatsService: self.systemStatsService,
+                    bluetoothService: self.bluetoothService,
                     audioService: self.audioService,
                     batteryService: self.batteryService,
                     networkService: self.networkService,
@@ -62,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        menuBarSuppressor.setSuppressed(configStore.config.hideNativeMenuBar)
+        menuBarSuppressor.setSuppressed(configStore.shouldSuppressNativeMenuBar)
         screenManager.syncScreens(forceReload: true)
     }
 
@@ -83,7 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             calendarService: calendarService
         ) { [weak self] in
             guard let self else { return }
-            self.menuBarSuppressor.setSuppressed(self.configStore.config.hideNativeMenuBar)
+            self.menuBarSuppressor.setSuppressed(self.configStore.shouldSuppressNativeMenuBar)
+            self.systemStatsService.sample()
+            self.bluetoothService.refresh()
             self.screenManager.syncScreens(forceReload: true)
         }
 

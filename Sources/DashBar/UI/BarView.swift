@@ -18,12 +18,16 @@ struct BarView: View {
 
     @ObservedObject var configStore: ConfigStore
     @ObservedObject var appTracker: AppTracker
+    @ObservedObject var appSearch: AppSearchService
     @ObservedObject var appMenuService: AppMenuService
     @ObservedObject var previewService: WindowPreviewService
     @ObservedObject var popupManager: PopupManager
     @ObservedObject var recordingMonitor: RecordingMonitor
     @ObservedObject var privacyMonitor: PrivacyMonitor
     @ObservedObject var systemTrayService: SystemTrayService
+    @ObservedObject var nowPlayingService: NowPlayingService
+    @ObservedObject var systemStatsService: SystemStatsService
+    @ObservedObject var bluetoothService: BluetoothService
     @ObservedObject var audioService: AudioService
     @ObservedObject var batteryService: BatteryService
     @ObservedObject var networkService: NetworkService
@@ -92,6 +96,15 @@ struct BarView: View {
                             previewService.hide()
                             openAppContextMenu(for: app, at: rect)
                         },
+                        onMiddleClick: { _ in
+                            previewService.hide()
+                            popupManager.close()
+                            appTracker.handleMiddleClick(on: app)
+                        },
+                        onScroll: { delta in
+                            previewService.hide()
+                            appTracker.handleScroll(on: app, delta: delta)
+                        },
                         onHoverChanged: { hovered, rect in
                             if hovered {
                                 guard popupManager.activePopupID == nil else { return }
@@ -99,6 +112,15 @@ struct BarView: View {
                             } else {
                                 previewService.iconExited(bundleID: app.bundleID)
                             }
+                        },
+                        onDropApp: { sourceBundleID in
+                            appTracker.moveApp(sourceBundleID, toSlotOf: app.bundleID)
+                        },
+                        onFileDragHover: {
+                            appTracker.raiseForDragHover(app)
+                        },
+                        onDropFiles: { urls in
+                            appTracker.openFiles(urls, with: app)
                         }
                     )
                 }
@@ -155,10 +177,41 @@ struct BarView: View {
                 .offset(x: metrics.notchRight + 4)
             }
 
-            // 4. Right zone: Recording Stop, Privacy Dot, Transient macOS Icons, Battery, Wi-Fi, Volume, Control Center, Clock
+            // 4. Right zone: Now Playing, System Stats, Bluetooth, Recording Stop, Privacy, System Icons, Battery, Wi-Fi, Volume, Control Center, Clock
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 HStack(spacing: 3) {
+                    if configStore.config.showNowPlaying, let media = nowPlayingService.current {
+                        NowPlayingBarPill(
+                            info: media,
+                            fontSize: fontSize,
+                            itemHeight: itemH,
+                            isActive: popupManager.activePopupID == "nowplaying",
+                            onClick: { rect in openNowPlayingPopup(at: rect) },
+                            onMiddleClick: { _ in nowPlayingService.togglePlayPause() }
+                        )
+                    }
+
+                    if configStore.config.showSystemStats {
+                        SystemStatsBarButton(
+                            stats: systemStatsService,
+                            fontSize: fontSize,
+                            itemHeight: itemH,
+                            isActive: popupManager.activePopupID == "sysstats",
+                            onClick: { rect in openSystemStatsPopup(at: rect) }
+                        )
+                    }
+
+                    if configStore.config.showBluetoothBattery, let bt = bluetoothService.featuredDevice {
+                        BluetoothBarButton(
+                            device: bt,
+                            fontSize: fontSize,
+                            itemHeight: itemH,
+                            isActive: popupManager.activePopupID == "bluetooth",
+                            onClick: { rect in openBluetoothPopup(at: rect) }
+                        )
+                    }
+
                     if recordingMonitor.isRecording {
                         RecordingStopPill(
                             elapsed: recordingMonitor.elapsedText,
@@ -301,9 +354,11 @@ struct BarView: View {
             id: "launcher-\(metrics.displayID)",
             anchorScreenRect: rect,
             screen: screen,
-            alignment: .leading
+            alignment: .leading,
+            wantsKeyboardFocus: true
         ) {
             LauncherMenuView(
+                appSearch: appSearch,
                 appleEntries: appleEntries,
                 menuBarApps: systemTrayService.menuBarApps,
                 onPressAppleItem: { path in
@@ -420,6 +475,29 @@ struct BarView: View {
         }
     }
 
+    private func openNowPlayingPopup(at rect: NSRect) {
+        previewService.hide()
+        popupManager.toggle(id: "nowplaying", anchorScreenRect: rect, screen: screen, alignment: .center) {
+            NowPlayingPopupView(nowPlaying: nowPlayingService)
+        }
+    }
+
+    private func openSystemStatsPopup(at rect: NSRect) {
+        previewService.hide()
+        systemStatsService.sample()
+        popupManager.toggle(id: "sysstats", anchorScreenRect: rect, screen: screen, alignment: .center) {
+            SystemStatsPopupView(stats: systemStatsService) { popupManager.close() }
+        }
+    }
+
+    private func openBluetoothPopup(at rect: NSRect) {
+        previewService.hide()
+        bluetoothService.refresh()
+        popupManager.toggle(id: "bluetooth", anchorScreenRect: rect, screen: screen, alignment: .center) {
+            BluetoothPopupView(bluetooth: bluetoothService) { popupManager.close() }
+        }
+    }
+
     private func openPrivacyPopup(at rect: NSRect) {
         previewService.hide()
         popupManager.toggle(id: "privacy", anchorScreenRect: rect, screen: screen, alignment: .center) {
@@ -528,17 +606,31 @@ private struct TaskbarAppButton: View {
     let isContextMenuOpen: Bool
     let onLeftClick: (NSRect) -> Void
     let onRightClick: (NSRect) -> Void
+    let onMiddleClick: (NSRect) -> Void
+    let onScroll: (CGFloat) -> Void
     let onHoverChanged: (Bool, NSRect) -> Void
+    let onDropApp: (String) -> Void
+    let onFileDragHover: () -> Void
+    let onDropFiles: ([URL]) -> Void
 
     @State private var isHovered = false
+    @State private var isDragTarget = false
 
     private let accent = Color(red: 0.48, green: 0.64, blue: 0.97)
 
     var body: some View {
         ZStack {
-            // Soft hover pill
+            // Soft hover / drop highlight pill
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isContextMenuOpen ? Color.white.opacity(0.24) : (isHovered ? Color.white.opacity(0.16) : Color.clear))
+                .fill(
+                    isDragTarget ? accent.opacity(0.32) :
+                    isContextMenuOpen ? Color.white.opacity(0.24) :
+                    (isHovered ? Color.white.opacity(0.16) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isDragTarget ? accent.opacity(0.85) : Color.clear, lineWidth: 1.5)
+                )
                 .frame(width: itemHeight + 8, height: itemHeight)
 
             // App icon
@@ -562,14 +654,28 @@ private struct TaskbarAppButton: View {
                     .offset(x: iconSize * 0.42, y: -iconSize * 0.36)
             }
 
-            // Running / Focused underline pinned to bottom of bar
+            // Running / Focused underline (segmented when 2+ windows are open)
             if app.isRunning {
+                let segments = min(4, max(1, app.windowCount))
+                let color = app.isFrontmost ? accent : Color.white.opacity(0.62)
+                let height: CGFloat = app.isFrontmost ? 2.5 : 2.0
                 VStack {
                     Spacer(minLength: 0)
-                    Capsule()
-                        .fill(app.isFrontmost ? accent : Color.white.opacity(0.6))
-                        .frame(width: app.isFrontmost ? 16 : 8, height: app.isFrontmost ? 2.5 : 2)
+                    if segments == 1 {
+                        Capsule()
+                            .fill(color)
+                            .frame(width: app.isFrontmost ? 16 : 8, height: height)
+                            .padding(.bottom, 1)
+                    } else {
+                        HStack(spacing: 2) {
+                            ForEach(0..<segments, id: \.self) { _ in
+                                Capsule()
+                                    .fill(color)
+                                    .frame(width: segments == 2 ? 7 : (segments == 3 ? 5 : 4), height: height)
+                            }
+                        }
                         .padding(.bottom, 1)
+                    }
                 }
             }
         }
@@ -578,12 +684,132 @@ private struct TaskbarAppButton: View {
             BarInteractionOverlay(
                 onLeftClick: onLeftClick,
                 onRightClick: onRightClick,
+                onMiddleClick: onMiddleClick,
                 onHoverChanged: { hovered, rect in
                     isHovered = hovered
                     onHoverChanged(hovered, rect)
-                }
+                },
+                onScroll: onScroll,
+                dragAppBundleID: app.bundleID,
+                dragAppIcon: app.icon,
+                onDropApp: onDropApp,
+                onDragTargetChanged: { isDragTarget = $0 },
+                onFileDragHover: onFileDragHover,
+                onDropFiles: onDropFiles
             )
         )
+    }
+}
+
+private struct NowPlayingBarPill: View {
+    let info: NowPlayingInfo
+    let fontSize: CGFloat
+    let itemHeight: CGFloat
+    let isActive: Bool
+    let onClick: (NSRect) -> Void
+    let onMiddleClick: (NSRect) -> Void
+
+    @State private var isHovered = false
+
+    private var summary: String {
+        if info.artist.isEmpty { return info.title }
+        return "\(info.title) — \(info.artist)"
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "music.note")
+                .font(.system(size: fontSize * 0.85, weight: .semibold))
+                .foregroundStyle(Color(red: 0.48, green: 0.64, blue: 0.97))
+            Text(summary)
+                .font(.system(size: fontSize * 0.88, weight: .medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 150, alignment: .leading)
+        }
+        .padding(.horizontal, 7)
+        .frame(height: itemHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Color.white.opacity(0.24) : (isHovered ? Color.white.opacity(0.16) : Color.white.opacity(0.07)))
+        )
+        .overlay(
+            BarInteractionOverlay(
+                onLeftClick: onClick,
+                onMiddleClick: onMiddleClick,
+                onHoverChanged: { hovered, _ in isHovered = hovered }
+            )
+        )
+    }
+}
+
+private struct SystemStatsBarButton: View {
+    @ObservedObject var stats: SystemStatsService
+    let fontSize: CGFloat
+    let itemHeight: CGFloat
+    let isActive: Bool
+    let onClick: (NSRect) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "cpu")
+                .font(.system(size: fontSize * 0.82, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.72))
+            Text(String(format: "%d%% · %.0fG", stats.cpuPercent, stats.usedMemoryGB))
+                .font(.system(size: fontSize * 0.86, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.9))
+        }
+        .padding(.horizontal, 6)
+        .frame(height: itemHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Color.white.opacity(0.24) : (isHovered ? Color.white.opacity(0.16) : Color.clear))
+        )
+        .overlay(
+            BarInteractionOverlay(
+                onLeftClick: onClick,
+                onHoverChanged: { hovered, _ in isHovered = hovered }
+            )
+        )
+    }
+}
+
+private struct BluetoothBarButton: View {
+    let device: BluetoothDeviceInfo
+    let fontSize: CGFloat
+    let itemHeight: CGFloat
+    let isActive: Bool
+    let onClick: (NSRect) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: device.isAudioDevice ? "airpodspro" : "dot.radiowaves.left.and.right")
+                .font(.system(size: fontSize * 0.85, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.88))
+            if let pct = device.primaryPercent {
+                Text("\(pct)%")
+                    .font(.system(size: fontSize * 0.86, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(pct <= 20 ? Color.orange : Color.white.opacity(0.9))
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: itemHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Color.white.opacity(0.24) : (isHovered ? Color.white.opacity(0.16) : Color.clear))
+        )
+        .overlay(
+            BarInteractionOverlay(
+                onLeftClick: onClick,
+                onHoverChanged: { hovered, _ in isHovered = hovered }
+            )
+        )
+        .help(device.name)
     }
 }
 

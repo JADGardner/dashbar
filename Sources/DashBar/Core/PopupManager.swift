@@ -35,6 +35,7 @@ final class PopupManager: ObservableObject {
     private var localClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var onDismiss: (() -> Void)?
+    private var opensUpward: Bool = false
 
     enum Alignment {
         case leading
@@ -51,6 +52,7 @@ final class PopupManager: ObservableObject {
         anchorScreenRect: NSRect,
         screen: NSScreen,
         alignment: Alignment = .center,
+        wantsKeyboardFocus: Bool = false,
         onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -63,6 +65,7 @@ final class PopupManager: ObservableObject {
             anchorScreenRect: anchorScreenRect,
             screen: screen,
             alignment: alignment,
+            wantsKeyboardFocus: wantsKeyboardFocus,
             onDismiss: onDismiss,
             content: content
         )
@@ -73,12 +76,14 @@ final class PopupManager: ObservableObject {
         anchorScreenRect: NSRect,
         screen: NSScreen,
         alignment: Alignment = .center,
+        wantsKeyboardFocus: Bool = false,
         onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         removeMonitors()
         self.onDismiss = onDismiss
         self.activePopupID = id
+        self.opensUpward = anchorScreenRect.midY < screen.frame.midY
 
         let hosting = NSHostingController(rootView: PopupChrome { content() })
         hosting.view.layoutSubtreeIfNeeded()
@@ -101,16 +106,27 @@ final class PopupManager: ObservableObject {
         let maxX = screen.frame.maxX - clampedW - 6
         originX = min(max(originX, minX), max(minX, maxX))
 
-        let originY = anchorScreenRect.minY - clampedH - 4
-        let frame = NSRect(x: originX, y: max(screen.frame.minY + 8, originY), width: clampedW, height: clampedH)
+        let originY: CGFloat
+        if opensUpward {
+            originY = min(screen.frame.maxY - clampedH - 8, anchorScreenRect.maxY + 4)
+        } else {
+            originY = max(screen.frame.minY + 8, anchorScreenRect.minY - clampedH - 4)
+        }
+        let frame = NSRect(x: originX, y: originY, width: clampedW, height: clampedH)
 
         panel.contentViewController = hosting
         panel.setFrame(frame, display: true)
-        panel.orderFrontRegardless()
+        if wantsKeyboardFocus {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
         installMonitors(anchorRect: anchorScreenRect)
     }
 
-    /// Resizes the currently visible popup (e.g. when a submenu expands) while keeping it pinned to the top edge.
+    /// Resizes the currently visible popup (e.g. when a submenu expands or search results change)
+    /// while keeping its anchored edge pinned cleanly.
     func updateSize() {
         guard panel.isVisible, let view = panel.contentViewController?.view else { return }
         view.layoutSubtreeIfNeeded()
@@ -120,12 +136,17 @@ final class PopupManager: ObservableObject {
         let maxH = (screen?.frame.height ?? 900) - 60
         let newW = min(max(size.width, 160), (screen?.frame.width ?? 1440) - 16)
         let newH = min(max(size.height, 32), maxH)
-        let newY = current.maxY - newH
+        let newY: CGFloat
+        if opensUpward {
+            newY = current.minY
+        } else {
+            newY = max((screen?.frame.minY ?? 0) + 8, current.maxY - newH)
+        }
         var newX = current.minX
         if let screen {
             newX = min(max(newX, screen.frame.minX + 6), screen.frame.maxX - newW - 6)
         }
-        panel.setFrame(NSRect(x: newX, y: max((screen?.frame.minY ?? 0) + 8, newY), width: newW, height: newH), display: true)
+        panel.setFrame(NSRect(x: newX, y: newY, width: newW, height: newH), display: true)
     }
 
     func close() {

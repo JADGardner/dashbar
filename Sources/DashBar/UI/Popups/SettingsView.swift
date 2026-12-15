@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -10,41 +11,61 @@ struct SettingsView: View {
 
     @State private var axTrusted = AccessibilityBridge.isTrusted
     @State private var screenRecordingAllowed = CGPreflightScreenCaptureAccess()
+    @State private var launchAtLogin = (SMAppService.mainApp.status == .enabled)
+    @State private var loginItemError: String?
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 Text("DashBar Settings")
                     .font(.system(size: 18, weight: .bold))
 
-                // General behavior
+                // General behavior & bar placement
                 GroupBox("General") {
                     VStack(alignment: .leading, spacing: 10) {
-                        Toggle("Hide native macOS menu bar behind DashBar", isOn: Binding(
-                            get: { configStore.config.hideNativeMenuBar },
-                            set: {
-                                configStore.config.hideNativeMenuBar = $0
-                                configStore.save()
-                                onConfigChanged()
+                        HStack {
+                            Text("Bar position")
+                                .frame(width: 120, alignment: .leading)
+                            Picker("", selection: Binding(
+                                get: { configStore.config.barPosition },
+                                set: {
+                                    configStore.config.barPosition = $0
+                                    configStore.save()
+                                    onConfigChanged()
+                                }
+                            )) {
+                                ForEach(BarPosition.allCases, id: \.self) { pos in
+                                    Text(pos.displayName).tag(pos)
+                                }
                             }
-                        ))
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        }
 
-                        Toggle("Show front application menus (File, Edit, View…)", isOn: Binding(
-                            get: { configStore.config.showAppMenus },
-                            set: {
-                                configStore.config.showAppMenus = $0
-                                configStore.save()
-                                onConfigChanged()
-                            }
-                        ))
+                        if configStore.config.barPosition == .top {
+                            Toggle("Hide native macOS menu bar behind DashBar", isOn: Binding(
+                                get: { configStore.config.hideNativeMenuBar },
+                                set: {
+                                    configStore.config.hideNativeMenuBar = $0
+                                    configStore.save()
+                                    onConfigChanged()
+                                }
+                            ))
+                        } else {
+                            Text("Bottom mode leaves macOS's native top menu bar completely untouched.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
 
-                        Toggle("Show live window previews on app hover", isOn: Binding(
-                            get: { configStore.config.showWindowPreviews },
-                            set: {
-                                configStore.config.showWindowPreviews = $0
-                                configStore.save()
-                            }
+                        Toggle("Launch DashBar at login", isOn: Binding(
+                            get: { launchAtLogin },
+                            set: { toggleLaunchAtLogin($0) }
                         ))
+                        if let loginItemError {
+                            Text(loginItemError)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                        }
 
                         HStack {
                             Text("Base bar height: \(Int(configStore.config.barHeight)) pt")
@@ -62,6 +83,56 @@ struct SettingsView: View {
                                 step: 1
                             )
                         }
+                    }
+                    .padding(6)
+                }
+
+                // Widgets & features
+                GroupBox("Widgets & Features") {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Toggle("Front application menus (File, Edit, View…)", isOn: Binding(
+                            get: { configStore.config.showAppMenus },
+                            set: {
+                                configStore.config.showAppMenus = $0
+                                configStore.save()
+                                onConfigChanged()
+                            }
+                        ))
+
+                        Toggle("Live window previews on app hover", isOn: Binding(
+                            get: { configStore.config.showWindowPreviews },
+                            set: {
+                                configStore.config.showWindowPreviews = $0
+                                configStore.save()
+                            }
+                        ))
+
+                        Toggle("Now Playing media pill", isOn: Binding(
+                            get: { configStore.config.showNowPlaying },
+                            set: {
+                                configStore.config.showNowPlaying = $0
+                                configStore.save()
+                                onConfigChanged()
+                            }
+                        ))
+
+                        Toggle("Compact CPU & RAM readout", isOn: Binding(
+                            get: { configStore.config.showSystemStats },
+                            set: {
+                                configStore.config.showSystemStats = $0
+                                configStore.save()
+                                onConfigChanged()
+                            }
+                        ))
+
+                        Toggle("Bluetooth / AirPods battery indicator", isOn: Binding(
+                            get: { configStore.config.showBluetoothBattery },
+                            set: {
+                                configStore.config.showBluetoothBattery = $0
+                                configStore.save()
+                                onConfigChanged()
+                            }
+                        ))
                     }
                     .padding(6)
                 }
@@ -139,6 +210,7 @@ struct SettingsView: View {
                             Button("Refresh Status") {
                                 axTrusted = AccessibilityBridge.isTrusted
                                 screenRecordingAllowed = CGPreflightScreenCaptureAccess()
+                                launchAtLogin = (SMAppService.mainApp.status == .enabled)
                                 calendarService.refresh()
                             }
                         }
@@ -161,7 +233,22 @@ struct SettingsView: View {
             }
             .padding(20)
         }
-        .frame(width: 480, height: 520)
+        .frame(width: 500, height: 620)
+    }
+
+    private func toggleLaunchAtLogin(_ enabled: Bool) {
+        loginItemError = nil
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            loginItemError = "Could not update Login Item: \(error.localizedDescription)"
+        }
     }
 }
 

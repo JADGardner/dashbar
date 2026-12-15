@@ -30,8 +30,10 @@ let package = Package(
                 .linkedFramework("CoreMediaIO"),
                 .linkedFramework("CoreWLAN"),
                 .linkedFramework("EventKit"),
+                .linkedFramework("IOBluetooth"),
                 .linkedFramework("IOKit"),
-                .linkedFramework("ScreenCaptureKit")
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("ServiceManagement")
             ]
         )
     ]

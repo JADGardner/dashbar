@@ -8,6 +8,7 @@ struct DisplayMetrics: Equatable {
     let uuid: String
     let localizedName: String
     let frame: NSRect
+    let barPosition: BarPosition
     let barHeight: CGFloat
     let scale: CGFloat
     /// Relative to screen's minX (0 ... frame.width). Equal when there is no notch.
@@ -17,9 +18,10 @@ struct DisplayMetrics: Equatable {
     var hasNotch: Bool { notchRight > notchLeft }
     var notchWidth: CGFloat { max(0, notchRight - notchLeft) }
     var barFrame: NSRect {
-        NSRect(
+        let y = barPosition == .top ? (frame.maxY - barHeight) : frame.minY
+        return NSRect(
             x: frame.minX,
-            y: frame.maxY - barHeight,
+            y: y,
             width: frame.width,
             height: barHeight
         )
@@ -38,13 +40,13 @@ extension NSScreen {
         return CFUUIDCreateString(nil, cfUUID) as String
     }
 
-    func dashBarMetrics(baseHeight: Double, scale: Double) -> DisplayMetrics {
+    func dashBarMetrics(position: BarPosition, baseHeight: Double, scale: Double) -> DisplayMetrics {
         let scaledHeight = CGFloat(baseHeight * scale).rounded()
         let safeTop = safeAreaInsets.top
         let notchLeft: CGFloat
         let notchRight: CGFloat
 
-        if safeTop > 0, let auxLeft = auxiliaryTopLeftArea, let auxRight = auxiliaryTopRightArea {
+        if position == .top, safeTop > 0, let auxLeft = auxiliaryTopLeftArea, let auxRight = auxiliaryTopRightArea {
             let margin: CGFloat = 4
             notchLeft = max(0, auxLeft.width - margin)
             notchRight = min(frame.width, (auxRight.minX - frame.minX) + margin)
@@ -58,6 +60,7 @@ extension NSScreen {
             uuid: displayUUID,
             localizedName: localizedName,
             frame: frame,
+            barPosition: position,
             barHeight: scaledHeight,
             scale: CGFloat(scale),
             notchLeft: notchLeft,
@@ -115,7 +118,11 @@ final class ScreenManager: ObservableObject {
         for screen in screens {
             let uuid = screen.displayUUID
             let scale = configStore.scale(forDisplayUUID: uuid)
-            let metrics = screen.dashBarMetrics(baseHeight: configStore.config.barHeight, scale: scale)
+            let metrics = screen.dashBarMetrics(
+                position: configStore.config.barPosition,
+                baseHeight: configStore.config.barHeight,
+                scale: scale
+            )
             newDisplays.append(metrics)
             activeIDs.insert(metrics.displayID)
 

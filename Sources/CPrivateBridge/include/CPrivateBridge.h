@@ -26,6 +26,13 @@ int db_list_all_pids(pid_t *buffer, int max_count);
 /// Returns process executable name for a PID (empty string on failure).
 void db_process_name(pid_t pid, char *buffer, int buffer_size);
 
+/// MediaRemote commands: 0 = Play, 1 = Pause, 2 = TogglePlayPause, 4 = NextTrack, 5 = PreviousTrack.
+bool db_media_send_command(uint32_t command);
+
+/// Fetches current MediaRemote now-playing dictionary (caller receives retained CFDictionaryRef via callback, or NULL).
+typedef void (*db_media_info_cb)(CFDictionaryRef info, void *context);
+void db_media_get_now_playing_info(db_media_info_cb callback, void *context);
+
 #ifdef __cplusplus
 }
 #endif

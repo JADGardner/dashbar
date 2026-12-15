@@ -1,6 +1,18 @@
 import AppKit
 import Foundation
 
+enum BarPosition: String, Codable, CaseIterable, Equatable {
+    case top
+    case bottom
+
+    var displayName: String {
+        switch self {
+        case .top: return "Top"
+        case .bottom: return "Bottom"
+        }
+    }
+}
+
 struct WorldClockConfig: Codable, Equatable, Identifiable {
     var id: String { "\(label)|\(timeZone)" }
     var label: String
@@ -8,10 +20,14 @@ struct WorldClockConfig: Codable, Equatable, Identifiable {
 }
 
 struct DashBarConfig: Codable, Equatable {
+    var barPosition: BarPosition = .top
     var barHeight: Double = 30
     var hideNativeMenuBar: Bool = true
     var showAppMenus: Bool = true
     var showWindowPreviews: Bool = true
+    var showNowPlaying: Bool = true
+    var showSystemStats: Bool = false
+    var showBluetoothBattery: Bool = false
     var previewDelaySeconds: Double = 0.28
     var pinnedApps: [String] = [
         "com.apple.finder"
@@ -26,6 +42,27 @@ struct DashBarConfig: Codable, Equatable {
     var displayScales: [String: Double] = [:]
     /// Optional custom PNG/SVG/ICNS path for the launcher button; uses SF Symbol if nil/missing.
     var launcherIconPath: String? = nil
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DashBarConfig()
+        barPosition = try c.decodeIfPresent(BarPosition.self, forKey: .barPosition) ?? d.barPosition
+        barHeight = try c.decodeIfPresent(Double.self, forKey: .barHeight) ?? d.barHeight
+        hideNativeMenuBar = try c.decodeIfPresent(Bool.self, forKey: .hideNativeMenuBar) ?? d.hideNativeMenuBar
+        showAppMenus = try c.decodeIfPresent(Bool.self, forKey: .showAppMenus) ?? d.showAppMenus
+        showWindowPreviews = try c.decodeIfPresent(Bool.self, forKey: .showWindowPreviews) ?? d.showWindowPreviews
+        showNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .showNowPlaying) ?? d.showNowPlaying
+        showSystemStats = try c.decodeIfPresent(Bool.self, forKey: .showSystemStats) ?? d.showSystemStats
+        showBluetoothBattery = try c.decodeIfPresent(Bool.self, forKey: .showBluetoothBattery) ?? d.showBluetoothBattery
+        previewDelaySeconds = try c.decodeIfPresent(Double.self, forKey: .previewDelaySeconds) ?? d.previewDelaySeconds
+        pinnedApps = try c.decodeIfPresent([String].self, forKey: .pinnedApps) ?? d.pinnedApps
+        ignoredApps = try c.decodeIfPresent([String].self, forKey: .ignoredApps) ?? d.ignoredApps
+        worldClocks = try c.decodeIfPresent([WorldClockConfig].self, forKey: .worldClocks) ?? d.worldClocks
+        displayScales = try c.decodeIfPresent([String: Double].self, forKey: .displayScales) ?? d.displayScales
+        launcherIconPath = try c.decodeIfPresent(String.self, forKey: .launcherIconPath)
+    }
 }
 
 @MainActor
@@ -33,6 +70,10 @@ final class ConfigStore: ObservableObject {
     @Published var config: DashBarConfig
 
     let configURL: URL
+
+    var shouldSuppressNativeMenuBar: Bool {
+        config.barPosition == .top && config.hideNativeMenuBar
+    }
 
     init() {
         let dir = FileManager.default.homeDirectoryForCurrentUser
@@ -87,6 +128,35 @@ final class ConfigStore: ObservableObject {
             config.pinnedApps.append(bundleID)
         }
         save()
+    }
+
+    /// Reorders a pinned app, or drags a running app into the pinned zone to pin it at that slot.
+    func movePinnedApp(_ sourceBundleID: String, toSlotOf targetBundleID: String) {
+        guard sourceBundleID != targetBundleID else { return }
+        var pins = config.pinnedApps
+
+        let sourceIndex = pins.firstIndex(of: sourceBundleID)
+        let targetIndex = pins.firstIndex(of: targetBundleID)
+
+        if let sIdx = sourceIndex, let tIdx = targetIndex {
+            pins.remove(at: sIdx)
+            let insertAt = min(tIdx, pins.count)
+            pins.insert(sourceBundleID, at: insertAt)
+        } else if sourceIndex == nil, let tIdx = targetIndex {
+            // Dragged an unpinned running app onto a pinned app → pin it at that position
+            pins.insert(sourceBundleID, at: tIdx)
+        } else if let sIdx = sourceIndex, targetIndex == nil {
+            // Dragged a pinned app to the end of the pinned zone
+            pins.remove(at: sIdx)
+            pins.append(sourceBundleID)
+        } else {
+            return
+        }
+
+        if pins != config.pinnedApps {
+            config.pinnedApps = pins
+            save()
+        }
     }
 
     /// On first launch, if the user previously configured SketchyBar dotfiles,

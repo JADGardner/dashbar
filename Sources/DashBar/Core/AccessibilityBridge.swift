@@ -164,9 +164,10 @@ enum AccessibilityBridge {
         }
     }
 
-    /// Raises the backmost standard non-minimized window of `pid` (cycles windows).
+    /// Cycles standard non-minimized windows of `pid`.
+    /// When `reverse == false` raises the backmost window; when `reverse == true` raises the second window.
     /// Returns true if cycled (app had >= 2 windows), false otherwise.
-    static func cycleWindows(pid: pid_t) -> Bool {
+    static func cycleWindows(pid: pid_t, reverse: Bool = false) -> Bool {
         guard isTrusted, pid > 0 else { return false }
         let app = AXUIElementCreateApplication(pid)
         guard let windows = copyElementArray(app, attribute: kAXWindowsAttribute as CFString) else {
@@ -180,10 +181,39 @@ enum AccessibilityBridge {
                 standardWindows.append(window)
             }
         }
-        guard standardWindows.count >= 2, let last = standardWindows.last else { return false }
-        AXUIElementSetAttributeValue(last, kAXMainAttribute as CFString, kCFBooleanTrue)
-        AXUIElementPerformAction(last, kAXRaiseAction as CFString)
+        guard standardWindows.count >= 2 else { return false }
+        let target = reverse ? standardWindows[1] : standardWindows[standardWindows.count - 1]
+        AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(target, kAXRaiseAction as CFString)
         return true
+    }
+
+    /// Triggers "New Window" (or "New" / "New Finder Window" / "New Document") from the app's File menu.
+    static func openNewWindow(pid: pid_t) -> Bool {
+        guard isTrusted, pid > 0 else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        guard let fileMenu = copyMenu(app: app, menuIndex: 2),
+              let items = copyElementArray(fileMenu, attribute: kAXChildrenAttribute as CFString) else {
+            return false
+        }
+        // Prefer an explicit "New Window" match first, then any "New ..." item
+        var fallback: AXUIElement?
+        for item in items {
+            guard let title = copyString(item, attribute: kAXTitleAttribute as CFString) else { continue }
+            let enabled = copyBool(item, attribute: kAXEnabledAttribute as CFString) ?? true
+            guard enabled else { continue }
+            let lower = title.lowercased()
+            if lower == "new window" || lower == "new finder window" || lower.hasPrefix("new window") {
+                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+            }
+            if fallback == nil && (lower == "new" || lower.hasPrefix("new ")) && !lower.contains("tab") {
+                fallback = item
+            }
+        }
+        if let fallback {
+            return AXUIElementPerformAction(fallback, kAXPressAction as CFString) == .success
+        }
+        return false
     }
 
     static func closeWindow(pid: pid_t, windowID: CGWindowID) -> Bool {
