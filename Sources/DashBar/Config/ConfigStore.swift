@@ -23,6 +23,7 @@ struct DashBarConfig: Codable, Equatable {
     var barPosition: BarPosition = .top
     var barHeight: Double = 30
     var hideNativeMenuBar: Bool = true
+    var autoHideInFullscreen: Bool = true
     var showAppMenus: Bool = true
     var showWindowPreviews: Bool = true
     var showNowPlaying: Bool = true
@@ -51,6 +52,7 @@ struct DashBarConfig: Codable, Equatable {
         barPosition = try c.decodeIfPresent(BarPosition.self, forKey: .barPosition) ?? d.barPosition
         barHeight = try c.decodeIfPresent(Double.self, forKey: .barHeight) ?? d.barHeight
         hideNativeMenuBar = try c.decodeIfPresent(Bool.self, forKey: .hideNativeMenuBar) ?? d.hideNativeMenuBar
+        autoHideInFullscreen = try c.decodeIfPresent(Bool.self, forKey: .autoHideInFullscreen) ?? d.autoHideInFullscreen
         showAppMenus = try c.decodeIfPresent(Bool.self, forKey: .showAppMenus) ?? d.showAppMenus
         showWindowPreviews = try c.decodeIfPresent(Bool.self, forKey: .showWindowPreviews) ?? d.showWindowPreviews
         showNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .showNowPlaying) ?? d.showNowPlaying

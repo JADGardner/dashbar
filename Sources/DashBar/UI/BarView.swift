@@ -442,6 +442,7 @@ struct BarView: View {
         let entries = appMenuService.fetchEntries(menuIndex: menu.id, pid: pid)
         guard !entries.isEmpty else { return }
 
+        let maxMenuHeight = max(220, screen.frame.height - metrics.barHeight - 40)
         popupManager.toggle(
             id: "menu-\(menu.id)",
             anchorScreenRect: rect,
@@ -450,6 +451,7 @@ struct BarView: View {
         ) {
             AppMenuDropdownView(
                 entries: entries,
+                maxHeight: maxMenuHeight,
                 onSelect: { path in
                     popupManager.close()
                     appMenuService.pressItem(menuIndex: menu.id, path: path, pid: pid)

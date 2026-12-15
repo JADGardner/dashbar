@@ -26,6 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Single-instance guard: avoid duplicate overlapping bars if launched twice
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != NSRunningApplication.current.processIdentifier }
+            if !others.isEmpty {
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         // Accessory app: no Dock icon, never steals activation from regular apps
         NSApp.setActivationPolicy(.accessory)
 
@@ -58,9 +68,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
-        // Close any open dropdown when another app activates
+        // Close any open dropdown when ANOTHER app activates (ignore DashBar activating
+        // itself when the Launcher grabs keyboard focus for search).
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if activated?.bundleIdentifier == Bundle.main.bundleIdentifier {
+                return
+            }
+            Task { @MainActor in
+                self?.popupManager.close()
+                self?.previewService.hide()
+            }
+        }
+
+        // Close any open popup or preview if monitors are plugged/unplugged so nothing is orphaned
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in

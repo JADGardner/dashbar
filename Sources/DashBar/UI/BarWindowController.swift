@@ -42,6 +42,7 @@ final class BarPanel: NSPanel {
 final class BarWindowController {
     private(set) var metrics: DisplayMetrics
     private(set) var screen: NSScreen
+    private(set) var isHiddenForFullscreen: Bool = false
     let panel: BarPanel
     private var hostingController: NSHostingController<AnyView>
 
@@ -57,7 +58,9 @@ final class BarWindowController {
 
     func show() {
         panel.setFrame(metrics.barFrame, display: true)
-        panel.orderFrontRegardless()
+        if !isHiddenForFullscreen {
+            panel.orderFrontRegardless()
+        }
     }
 
     func update(metrics: DisplayMetrics, screen: NSScreen, content: AnyView) {
@@ -65,14 +68,29 @@ final class BarWindowController {
         self.screen = screen
         self.hostingController.rootView = content
         self.panel.setFrame(metrics.barFrame, display: true)
-        self.panel.orderFrontRegardless()
+        if !isHiddenForFullscreen {
+            self.panel.orderFrontRegardless()
+        }
+    }
+
+    func setHiddenForFullscreen(_ hidden: Bool) {
+        guard hidden != isHiddenForFullscreen else { return }
+        isHiddenForFullscreen = hidden
+        if hidden {
+            panel.orderOut(nil)
+        } else {
+            panel.setFrame(metrics.barFrame, display: true)
+            panel.orderFrontRegardless()
+        }
     }
 
     func snapToBarFrameIfNeeded() {
         let target = metrics.barFrame
         if panel.frame != target {
             panel.setFrame(target, display: true)
-            panel.orderFrontRegardless()
+            if !isHiddenForFullscreen {
+                panel.orderFrontRegardless()
+            }
         }
     }
 

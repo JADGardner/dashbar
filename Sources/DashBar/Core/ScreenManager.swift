@@ -78,6 +78,7 @@ final class ScreenManager: ObservableObject {
     private var controllers: [CGDirectDisplayID: BarWindowController] = [:]
     private let configStore: ConfigStore
     private let makeBarView: (DisplayMetrics, NSScreen) -> AnyView
+    private var fullscreenTimer: Timer?
 
     init(configStore: ConfigStore, makeBarView: @escaping (DisplayMetrics, NSScreen) -> AnyView) {
         self.configStore = configStore
@@ -97,7 +98,8 @@ final class ScreenManager: ObservableObject {
             }
         }
 
-        NSWorkspace.shared.notificationCenter.addObserver(
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
@@ -108,6 +110,67 @@ final class ScreenManager: ObservableObject {
                 self?.syncScreens()
             }
         }
+
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateFullscreenVisibility() }
+            }
+        }
+
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.updateFullscreenVisibility() }
+        }
+    }
+
+    func updateFullscreenVisibility() {
+        guard configStore.config.autoHideInFullscreen else {
+            for controller in controllers.values {
+                controller.setHiddenForFullscreen(false)
+            }
+            return
+        }
+
+        let displayIDs = Array(controllers.keys)
+        guard !displayIDs.isEmpty else { return }
+
+        let fullscreenDisplays = Self.detectFullscreenDisplays(displayIDs: displayIDs)
+        for (did, controller) in controllers {
+            controller.setHiddenForFullscreen(fullscreenDisplays.contains(did))
+        }
+    }
+
+    private static func detectFullscreenDisplays(displayIDs: [CGDirectDisplayID]) -> Set<CGDirectDisplayID> {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        let excludedOwners: Set<String> = ["Window Server", "Dock", "DashBar", "Finder", "Wallpaper", "Control Center"]
+        var boundsByDisplay: [CGDirectDisplayID: CGRect] = [:]
+        for did in displayIDs {
+            boundsByDisplay[did] = CGDisplayBounds(did)
+        }
+
+        var fullscreen: Set<CGDirectDisplayID> = []
+        for w in list {
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+                  let owner = w[kCGWindowOwnerName as String] as? String, !excludedOwners.contains(owner),
+                  let boundsDict = w[kCGWindowBounds as String] as? NSDictionary else {
+                continue
+            }
+            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
+            var rect = CGRect.zero
+            guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect) else { continue }
+
+            for (did, displayRect) in boundsByDisplay where !fullscreen.contains(did) {
+                let coversOrigin = abs(rect.origin.x - displayRect.origin.x) <= 4 &&
+                                   abs(rect.origin.y - displayRect.origin.y) <= 4
+                let coversSize = rect.width >= displayRect.width - 4 &&
+                                 rect.height >= displayRect.height - 4
+                if coversOrigin && coversSize {
+                    fullscreen.insert(did)
+                }
+            }
+        }
+        return fullscreen
     }
 
     func syncScreens(forceReload: Bool = false) {
@@ -152,5 +215,6 @@ final class ScreenManager: ObservableObject {
         if displays != newDisplays {
             displays = newDisplays
         }
+        updateFullscreenVisibility()
     }
 }

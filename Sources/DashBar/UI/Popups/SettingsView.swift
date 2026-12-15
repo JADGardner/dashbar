@@ -57,6 +57,15 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
 
+                        Toggle("Auto-hide bar in full-screen apps", isOn: Binding(
+                            get: { configStore.config.autoHideInFullscreen },
+                            set: {
+                                configStore.config.autoHideInFullscreen = $0
+                                configStore.save()
+                                onConfigChanged()
+                            }
+                        ))
+
                         Toggle("Launch DashBar at login", isOn: Binding(
                             get: { launchAtLogin },
                             set: { toggleLaunchAtLogin($0) }

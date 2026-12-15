@@ -2,13 +2,27 @@ import SwiftUI
 
 struct AppMenuDropdownView: View {
     let entries: [AXMenuEntry]
+    var maxHeight: CGFloat = 580
     let onSelect: ([Int]) -> Void
     let onSizeChanged: () -> Void
 
     @State private var expandedSubmenuID: String?
 
+    private var estimatedContentHeight: CGFloat {
+        var total: CGFloat = 4
+        for entry in entries {
+            total += entry.kind == .separator ? 7 : 29
+            if entry.kind == .submenu, expandedSubmenuID == entry.id {
+                for child in entry.children {
+                    total += child.kind == .separator ? 7 : 29
+                }
+            }
+        }
+        return min(maxHeight, max(36, total))
+    }
+
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(entries) { entry in
                     switch entry.kind {
@@ -56,7 +70,7 @@ struct AppMenuDropdownView: View {
             }
             .frame(width: 268)
         }
-        .frame(maxHeight: 620)
+        .frame(width: 268, height: estimatedContentHeight)
     }
 }
 

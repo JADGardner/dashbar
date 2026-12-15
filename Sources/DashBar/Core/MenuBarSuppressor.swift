@@ -3,12 +3,34 @@ import CPrivateBridge
 import Foundation
 
 /// Keeps macOS's native menu bar transparent while DashBar is active in top-bar replacement mode,
-/// and reliably restores full opacity whenever disabled or on app exit / signals.
+/// re-applies immediately on wake / unlock / display changes, and always restores full opacity on exit.
 @MainActor
 final class MenuBarSuppressor {
     private var timer: Timer?
     private(set) var isSuppressed = false
     private var revealTimer: Timer?
+
+    init() {
+        let ws = NSWorkspace.shared.notificationCenter
+        let wsNames: [NSNotification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.activeSpaceDidChangeNotification
+        ]
+        for name in wsNames {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.reapplySoon() }
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reapplySoon() }
+        }
+    }
 
     func setSuppressed(_ enabled: Bool) {
         revealTimer?.invalidate()
@@ -56,11 +78,20 @@ final class MenuBarSuppressor {
         _ = db_set_menu_bar_alpha(1.0)
     }
 
+    private func reapplySoon() {
+        guard isSuppressed, revealTimer == nil else { return }
+        _ = db_set_menu_bar_alpha(0.0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.isSuppressed, self.revealTimer == nil else { return }
+            _ = db_set_menu_bar_alpha(0.0)
+        }
+    }
+
     private func startKeepAliveTimer() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 20.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isSuppressed else { return }
+                guard let self, self.isSuppressed, self.revealTimer == nil else { return }
                 _ = db_set_menu_bar_alpha(0.0)
             }
         }

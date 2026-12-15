@@ -45,6 +45,16 @@ struct LauncherMenuView: View {
                         selectedIndex = 0
                         DispatchQueue.main.async { onSizeChanged() }
                     }
+                    .onKeyPress(.downArrow) {
+                        let count = searchResults.count
+                        if count > 0 { selectedIndex = (selectedIndex + 1) % count }
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        let count = searchResults.count
+                        if count > 0 { selectedIndex = (selectedIndex - 1 + count) % count }
+                        return .handled
+                    }
 
                 if !query.isEmpty {
                     Button {

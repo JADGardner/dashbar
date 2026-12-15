@@ -27,7 +27,10 @@ if [[ "${1:-}" == "--launch-agent" ]]; then
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
     <key>LimitLoadToSessionType</key>
     <array>
         <string>Aqua</string>
@@ -40,6 +43,8 @@ if [[ "${1:-}" == "--launch-agent" ]]; then
 </plist>
 EOF
     launchctl bootout "gui/$(id -u)/com.jadgardner.dashbar" 2>/dev/null || true
+    sleep 0.5
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
+    launchctl kickstart -k "gui/$(id -u)/com.jadgardner.dashbar" 2>/dev/null || true
     echo "Loaded LaunchAgent: $PLIST"
 fi

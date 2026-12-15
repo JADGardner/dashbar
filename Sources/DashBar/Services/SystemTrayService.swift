@@ -35,8 +35,11 @@ final class SystemTrayService: ObservableObject {
     private var iconCache: [String: NSImage] = [:]
 
     private let builtInExtraSuffixes: Set<String> = [
-        "wifi", "battery", "controlcenter", "clock", "sound"
+        "wifi", "battery", "controlcenter", "clock", "sound",
+        "bentobox", "spotlight", "siri", "screenrecording"
     ]
+
+    private var loggedUnknownExtras: Set<String> = []
 
     private let ignoredThirdPartyPrefixes = [
         "com.apple.MenuBarAgent",
@@ -86,15 +89,18 @@ final class SystemTrayService: ObservableObject {
                 .sorted { $0.x < $1.x }
 
             var sysIcons: [TransientSystemIcon] = []
+            var unknownExtras: [(String, String)] = []
             for extra in sysExtras {
                 let short = String(extra.identifier.dropFirst("com.apple.menuextra.".count))
-                if builtIns.contains(short) { continue }
+                if builtIns.contains(short.lowercased()) || builtIns.contains(short) { continue }
+                let (sym, known) = Self.sfSymbol(for: short)
+                if !known { unknownExtras.append((short, extra.description)) }
                 sysIcons.append(TransientSystemIcon(
                     pid: extra.pid,
                     index: extra.index,
                     shortName: short,
                     description: extra.description.isEmpty ? short : extra.description,
-                    symbolName: Self.sfSymbol(for: short)
+                    symbolName: sym
                 ))
             }
 
@@ -110,8 +116,12 @@ final class SystemTrayService: ObservableObject {
             }
 
             let finalSysIcons = sysIcons
+            let finalUnknowns = unknownExtras
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                for (short, desc) in finalUnknowns where self.loggedUnknownExtras.insert(short).inserted {
+                    fputs("DashBar: unmapped macOS menuextra '\(short)' (desc='\(desc)')\n", stderr)
+                }
                 if self.transientSystemIcons != finalSysIcons {
                     self.transientSystemIcons = finalSysIcons
                 }
@@ -160,26 +170,32 @@ final class SystemTrayService: ObservableObject {
         return img
     }
 
-    nonisolated private static func sfSymbol(for shortName: String) -> String {
-        switch shortName {
-        case "focusmode": return "moon.fill"
-        case "now": return "play.fill"
-        case "screen": return "rectangle.on.rectangle"
-        case "timer": return "timer"
-        case "audiovideo", "faceTime": return "video.fill"
-        case "vpn": return "lock.shield"
-        case "bluetooth": return "dot.radiowaves.left.and.right"
-        case "TimeMachine": return "clock.arrow.circlepath"
-        case "keyboard": return "keyboard"
-        case "display": return "sun.max.fill"
-        case "airdrop": return "airplayaudio"
-        case "accessibility": return "accessibility"
-        case "hearing": return "ear"
-        case "user": return "person.crop.circle"
-        case "voice": return "waveform"
-        case "musicrecognition": return "music.note"
-        case "energy": return "bolt.fill"
-        default: return "circle.fill"
+    nonisolated private static func sfSymbol(for shortName: String) -> (String, Bool) {
+        let normalized = shortName.lowercased()
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: "_", with: "")
+        switch normalized {
+        case "focusmode", "focus": return ("moon.fill", true)
+        case "now", "nowplaying": return ("play.fill", true)
+        case "screen", "screenmirroring", "airplay": return ("rectangle.on.rectangle", true)
+        case "timer": return ("timer", true)
+        case "audiovideo", "facetime": return ("video.fill", true)
+        case "vpn": return ("lock.shield", true)
+        case "bluetooth": return ("dot.radiowaves.left.and.right", true)
+        case "timemachine": return ("clock.arrow.circlepath", true)
+        case "keyboard", "textinput", "input": return ("keyboard", true)
+        case "display": return ("sun.max.fill", true)
+        case "airdrop": return ("airplayaudio", true)
+        case "accessibility": return ("accessibility", true)
+        case "hearing": return ("ear", true)
+        case "user": return ("person.crop.circle", true)
+        case "voice": return ("waveform", true)
+        case "musicrecognition": return ("music.note", true)
+        case "energy": return ("bolt.fill", true)
+        case "weather": return ("cloud.sun.fill", true)
+        case "stagemanager", "stage": return ("macwindow.on.rectangle", true)
+        case "screentime": return ("hourglass", true)
+        default: return ("circle.fill", false)
         }
     }
 }
