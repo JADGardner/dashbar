@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let popupManager = PopupManager()
     private let recordingMonitor = RecordingMonitor()
     private let privacyMonitor = PrivacyMonitor()
+    private let caffeineService = CaffeineService()
     private let systemTrayService = SystemTrayService()
     private let appSearchService = AppSearchService()
     private let audioService = AudioService()
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     popupManager: self.popupManager,
                     recordingMonitor: self.recordingMonitor,
                     privacyMonitor: self.privacyMonitor,
+                    caffeineService: self.caffeineService,
                     systemTrayService: self.systemTrayService,
                     nowPlayingService: self.nowPlayingService,
                     systemStatsService: self.systemStatsService,
@@ -102,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        caffeineService.disable()
         menuBarSuppressor.restoreImmediately()
     }
 

@@ -125,6 +125,15 @@ struct SettingsView: View {
                             }
                         ))
 
+                        Toggle("Keep Awake (Caffeine) button", isOn: Binding(
+                            get: { configStore.config.showCaffeine },
+                            set: {
+                                configStore.config.showCaffeine = $0
+                                configStore.save()
+                                onConfigChanged()
+                            }
+                        ))
+
                         Toggle("Compact CPU & RAM readout", isOn: Binding(
                             get: { configStore.config.showSystemStats },
                             set: {

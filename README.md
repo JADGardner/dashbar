@@ -17,7 +17,7 @@ DashBar unifies pinned & running apps, live window hover previews, notch-aware a
   - **Screen Recording Stop Button** (`■ 0:12`) appears automatically whenever macOS screen recording is active; clicking it stops the recording.
   - **Microphone / Camera Privacy Dot** (CoreAudio + CoreMediaIO) with a popup listing apps using the mic.
   - **Transient macOS Status Icons** (Focus, Now Playing, Screen Mirroring, Timer, VPN, Bluetooth, etc.) forwarded from `MenuBarAgent` / `ControlCenter`.
-  - **Optional Widgets (toggleable in Settings):** Now Playing media pill (with play/pause/skip), compact CPU & RAM readout (native Mach kernel stats), and Bluetooth / AirPods battery indicator.
+  - **Optional Widgets (toggleable in Settings):** Keep Awake ("Caffeine") coffee-cup toggle with timed presets (IOKit power assertions), Now Playing media pill (with play/pause/skip), compact CPU & RAM readout (native Mach kernel stats), and Bluetooth / AirPods battery indicator.
   - **Interactive Popups** for Clock (Notification Centre, interactive monthly calendar, EventKit today's events, world clocks), Volume (CoreAudio slider, mute, output switcher, scroll-wheel volume), Wi-Fi (status, IP, toggle), Battery, and Control Center.
 - **Top or Bottom Placement & Multi-Monitor Scaling** — Independent `NSPanel` per `NSScreen` with per-display scale sliders, zero unlock flicker, and a **Top vs. Bottom** toggle (Bottom mode leaves macOS's native top menu bar completely untouched).
 - **Built-in Launch at Login** — One-click toggle inside **DashBar Settings…** powered by `SMAppService.mainApp`.

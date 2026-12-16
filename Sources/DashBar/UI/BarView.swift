@@ -24,6 +24,7 @@ struct BarView: View {
     @ObservedObject var popupManager: PopupManager
     @ObservedObject var recordingMonitor: RecordingMonitor
     @ObservedObject var privacyMonitor: PrivacyMonitor
+    @ObservedObject var caffeineService: CaffeineService
     @ObservedObject var systemTrayService: SystemTrayService
     @ObservedObject var nowPlayingService: NowPlayingService
     @ObservedObject var systemStatsService: SystemStatsService
@@ -239,6 +240,22 @@ struct BarView: View {
                             onClick: { _ in
                                 popupManager.close()
                                 systemTrayService.clickSystemIcon(sysItem)
+                            }
+                        )
+                    }
+
+                    if configStore.config.showCaffeine {
+                        CaffeineBarButton(
+                            caffeine: caffeineService,
+                            fontSize: fontSize,
+                            itemHeight: itemH,
+                            isActive: popupManager.activePopupID == "caffeine",
+                            onLeftClick: { _ in
+                                popupManager.close()
+                                caffeineService.toggle()
+                            },
+                            onRightClick: { rect in
+                                openCaffeinePopup(at: rect)
                             }
                         )
                     }
@@ -497,6 +514,13 @@ struct BarView: View {
         bluetoothService.refresh()
         popupManager.toggle(id: "bluetooth", anchorScreenRect: rect, screen: screen, alignment: .center) {
             BluetoothPopupView(bluetooth: bluetoothService) { popupManager.close() }
+        }
+    }
+
+    private func openCaffeinePopup(at rect: NSRect) {
+        previewService.hide()
+        popupManager.toggle(id: "caffeine", anchorScreenRect: rect, screen: screen, alignment: .center) {
+            CaffeinePopupView(caffeine: caffeineService) { popupManager.close() }
         }
     }
 
@@ -873,6 +897,47 @@ private struct RecordingStopPill: View {
             )
         )
         .help("Stop Screen Recording (⌃⌘Esc)")
+    }
+}
+
+private struct CaffeineBarButton: View {
+    @ObservedObject var caffeine: CaffeineService
+    let fontSize: CGFloat
+    let itemHeight: CGFloat
+    let isActive: Bool
+    let onLeftClick: (NSRect) -> Void
+    let onRightClick: (NSRect) -> Void
+
+    @State private var isHovered = false
+
+    private let activeColor = Color(red: 1.0, green: 0.72, blue: 0.28)
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: caffeine.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                .font(.system(size: fontSize * 0.92, weight: .semibold))
+                .foregroundStyle(caffeine.isActive ? activeColor : Color.white.opacity(0.68))
+
+            if caffeine.isActive, let remaining = caffeine.remainingText {
+                Text(remaining)
+                    .font(.system(size: fontSize * 0.84, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(activeColor)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: itemHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Color.white.opacity(0.24) : (isHovered ? Color.white.opacity(0.16) : Color.clear))
+        )
+        .overlay(
+            BarInteractionOverlay(
+                onLeftClick: onLeftClick,
+                onRightClick: onRightClick,
+                onHoverChanged: { hovered, _ in isHovered = hovered }
+            )
+        )
+        .help(caffeine.isActive ? "Keep Awake: On (left-click to disable, right-click for timer)" : "Keep Awake: Off (left-click to enable, right-click for timer)")
     }
 }
 

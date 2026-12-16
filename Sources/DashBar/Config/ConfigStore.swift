@@ -27,6 +27,7 @@ struct DashBarConfig: Codable, Equatable {
     var showAppMenus: Bool = true
     var showWindowPreviews: Bool = true
     var showNowPlaying: Bool = true
+    var showCaffeine: Bool = true
     var showSystemStats: Bool = false
     var showBluetoothBattery: Bool = false
     var previewDelaySeconds: Double = 0.28
@@ -56,6 +57,7 @@ struct DashBarConfig: Codable, Equatable {
         showAppMenus = try c.decodeIfPresent(Bool.self, forKey: .showAppMenus) ?? d.showAppMenus
         showWindowPreviews = try c.decodeIfPresent(Bool.self, forKey: .showWindowPreviews) ?? d.showWindowPreviews
         showNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .showNowPlaying) ?? d.showNowPlaying
+        showCaffeine = try c.decodeIfPresent(Bool.self, forKey: .showCaffeine) ?? d.showCaffeine
         showSystemStats = try c.decodeIfPresent(Bool.self, forKey: .showSystemStats) ?? d.showSystemStats
         showBluetoothBattery = try c.decodeIfPresent(Bool.self, forKey: .showBluetoothBattery) ?? d.showBluetoothBattery
         previewDelaySeconds = try c.decodeIfPresent(Double.self, forKey: .previewDelaySeconds) ?? d.previewDelaySeconds
