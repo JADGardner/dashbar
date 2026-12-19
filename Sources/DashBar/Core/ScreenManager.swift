@@ -1,4 +1,5 @@
 import AppKit
+import CPrivateBridge
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -114,14 +115,14 @@ final class ScreenManager: ObservableObject {
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    // Brief settle delay avoids catching a window mid-animation during a Space exit
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    self?.updateFullscreenVisibility()
+                    try? await Task.sleep(nanoseconds: 200_000_000)
                     self?.updateFullscreenVisibility()
                 }
             }
         }
 
-        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateFullscreenVisibility() }
         }
     }
@@ -139,51 +140,11 @@ final class ScreenManager: ObservableObject {
             return
         }
 
-        let displayIDs = Array(controllers.keys)
-        guard !displayIDs.isEmpty else { return }
-
-        // Handles borderless fullscreen apps that don't create a native macOS Fullscreen Space
-        let fullscreenDisplays = Self.detectFullscreenDisplays(displayIDs: displayIDs)
-        for (did, controller) in controllers {
-            controller.setHiddenForFullscreen(fullscreenDisplays.contains(did))
+        // Exact per-display Space type check via SkyLight (type == 4 is kCGSSpaceFullscreen).
+        for controller in controllers.values {
+            let uuid = controller.metrics.uuid as CFString
+            controller.setHiddenForFullscreen(db_display_is_fullscreen_space(uuid))
         }
-    }
-
-    private static func detectFullscreenDisplays(displayIDs: [CGDirectDisplayID]) -> Set<CGDirectDisplayID> {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return []
-        }
-        let excludedOwners: Set<String> = [
-            "Window Server", "Dock", "DashBar", "Finder", "Wallpaper",
-            "Control Center", "Notification Center", "SystemUIServer"
-        ]
-        var boundsByDisplay: [CGDirectDisplayID: CGRect] = [:]
-        for did in displayIDs {
-            boundsByDisplay[did] = CGDisplayBounds(did)
-        }
-
-        var fullscreen: Set<CGDirectDisplayID> = []
-        for w in list {
-            guard let layer = w[kCGWindowLayer as String] as? Int, layer >= 0 && layer <= 20,
-                  let owner = w[kCGWindowOwnerName as String] as? String, !excludedOwners.contains(owner),
-                  let boundsDict = w[kCGWindowBounds as String] as? NSDictionary else {
-                continue
-            }
-            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
-            var rect = CGRect.zero
-            guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect) else { continue }
-
-            for (did, displayRect) in boundsByDisplay where !fullscreen.contains(did) {
-                let coversOrigin = abs(rect.origin.x - displayRect.origin.x) <= 2 &&
-                                   abs(rect.origin.y - displayRect.origin.y) <= 2
-                let coversSize = rect.width >= displayRect.width - 2 &&
-                                 rect.height >= displayRect.height - 2
-                if coversOrigin && coversSize {
-                    fullscreen.insert(did)
-                }
-            }
-        }
-        return fullscreen
     }
 
     func syncScreens(forceReload: Bool = false) {

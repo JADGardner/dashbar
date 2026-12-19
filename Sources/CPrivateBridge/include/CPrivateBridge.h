@@ -16,6 +16,9 @@ bool db_set_menu_bar_alpha(float alpha);
 /// Temporarily overrides auto-hidden menu bar visibility on a display (0 = all).
 bool db_set_menu_bar_visibility_override(uint32_t display_id, bool visible);
 
+/// Returns true if the active Space on `display_uuid` is a native macOS Fullscreen Space (type == 4).
+bool db_display_is_fullscreen_space(CFStringRef display_uuid);
+
 /// Resolves the CGWindowID backing an AXUIElement window via private HIServices API.
 bool db_ax_get_window_id(AXUIElementRef element, CGWindowID *out_window_id);
 
