@@ -113,17 +113,26 @@ final class ScreenManager: ObservableObject {
 
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.updateFullscreenVisibility() }
+                Task { @MainActor in
+                    // Brief settle delay avoids catching a window mid-animation during a Space exit
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    self?.updateFullscreenVisibility()
+                }
             }
         }
 
-        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateFullscreenVisibility() }
         }
     }
 
     func updateFullscreenVisibility() {
-        guard configStore.config.autoHideInFullscreen else {
+        let autoHide = configStore.config.autoHideInFullscreen
+        for controller in controllers.values {
+            controller.setAllowOverFullscreen(!autoHide)
+        }
+
+        guard autoHide else {
             for controller in controllers.values {
                 controller.setHiddenForFullscreen(false)
             }
@@ -133,6 +142,7 @@ final class ScreenManager: ObservableObject {
         let displayIDs = Array(controllers.keys)
         guard !displayIDs.isEmpty else { return }
 
+        // Handles borderless fullscreen apps that don't create a native macOS Fullscreen Space
         let fullscreenDisplays = Self.detectFullscreenDisplays(displayIDs: displayIDs)
         for (did, controller) in controllers {
             controller.setHiddenForFullscreen(fullscreenDisplays.contains(did))
@@ -143,7 +153,10 @@ final class ScreenManager: ObservableObject {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
-        let excludedOwners: Set<String> = ["Window Server", "Dock", "DashBar", "Finder", "Wallpaper", "Control Center"]
+        let excludedOwners: Set<String> = [
+            "Window Server", "Dock", "DashBar", "Finder", "Wallpaper",
+            "Control Center", "Notification Center", "SystemUIServer"
+        ]
         var boundsByDisplay: [CGDirectDisplayID: CGRect] = [:]
         for did in displayIDs {
             boundsByDisplay[did] = CGDisplayBounds(did)
@@ -151,7 +164,7 @@ final class ScreenManager: ObservableObject {
 
         var fullscreen: Set<CGDirectDisplayID> = []
         for w in list {
-            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer >= 0 && layer <= 20,
                   let owner = w[kCGWindowOwnerName as String] as? String, !excludedOwners.contains(owner),
                   let boundsDict = w[kCGWindowBounds as String] as? NSDictionary else {
                 continue
@@ -161,10 +174,10 @@ final class ScreenManager: ObservableObject {
             guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect) else { continue }
 
             for (did, displayRect) in boundsByDisplay where !fullscreen.contains(did) {
-                let coversOrigin = abs(rect.origin.x - displayRect.origin.x) <= 4 &&
-                                   abs(rect.origin.y - displayRect.origin.y) <= 4
-                let coversSize = rect.width >= displayRect.width - 4 &&
-                                 rect.height >= displayRect.height - 4
+                let coversOrigin = abs(rect.origin.x - displayRect.origin.x) <= 2 &&
+                                   abs(rect.origin.y - displayRect.origin.y) <= 2
+                let coversSize = rect.width >= displayRect.width - 2 &&
+                                 rect.height >= displayRect.height - 2
                 if coversOrigin && coversSize {
                     fullscreen.insert(did)
                 }

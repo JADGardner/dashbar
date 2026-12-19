@@ -32,8 +32,7 @@ final class BarPanel: NSPanel {
         collectionBehavior = [
             .canJoinAllSpaces,
             .stationary,
-            .ignoresCycle,
-            .fullScreenAuxiliary
+            .ignoresCycle
         ]
     }
 }
@@ -54,6 +53,23 @@ final class BarWindowController {
         self.hostingController.view.frame = NSRect(origin: .zero, size: metrics.barFrame.size)
         self.hostingController.view.autoresizingMask = [.width, .height]
         self.panel.contentViewController = hostingController
+    }
+
+    /// When `allowOverFullscreen` is false (default when auto-hide in fullscreen is enabled),
+    /// omitting `.fullScreenAuxiliary` lets macOS natively and instantaneously hide the bar
+    /// on native Fullscreen Spaces (YouTube, Safari, Chrome, games, etc.) with zero flicker.
+    func setAllowOverFullscreen(_ allow: Bool) {
+        var behavior: NSWindow.CollectionBehavior = [
+            .canJoinAllSpaces,
+            .stationary,
+            .ignoresCycle
+        ]
+        if allow {
+            behavior.insert(.fullScreenAuxiliary)
+        }
+        if panel.collectionBehavior != behavior {
+            panel.collectionBehavior = behavior
+        }
     }
 
     func show() {
